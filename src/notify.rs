@@ -118,11 +118,33 @@ pub fn test() -> Shown {
 }
 
 /// Ask the desktop for its new message sound, or for silence.
+#[cfg(all(test, unix))]
 fn sound_hint(sound: bool) -> notify_rust::Hint {
     if sound {
         notify_rust::Hint::SoundName("message-new-instant".into())
     } else {
         notify_rust::Hint::SuppressSound(true)
+    }
+}
+
+fn apply_hints(notification: &mut notify_rust::Notification, category: &str, sound: Option<bool>) {
+    #[cfg(unix)]
+    {
+        notification.hint(notify_rust::Hint::Category(category.into()));
+        notification.hint(notify_rust::Hint::DesktopEntry("wasabi".into()));
+        if let Some(sound) = sound {
+            notification.hint(if sound {
+                notify_rust::Hint::SoundName("message-new-instant".into())
+            } else {
+                notify_rust::Hint::SuppressSound(true)
+            });
+        } else {
+            notification.hint(notify_rust::Hint::SuppressSound(true));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (notification, category, sound);
     }
 }
 
@@ -144,45 +166,62 @@ pub fn ring((title, body): (String, String), call: u64, opener: Opener) -> Ringi
     let spawned = std::thread::Builder::new()
         .name("wasabi-ringing".into())
         .spawn(move || {
-            let shown = notify_rust::Notification::new()
+            let mut notification = notify_rust::Notification::new();
+            notification
                 .appname("wasabi")
                 .summary(&title)
                 .body(&escape(&body))
-                .hint(notify_rust::Hint::Category("call.incoming".into()))
-                .hint(notify_rust::Hint::DesktopEntry("wasabi".into()))
-                // Stays up until it stops ringing; wasabi rings itself.
-                .hint(notify_rust::Hint::SuppressSound(true))
                 .urgency(notify_rust::Urgency::Critical)
                 .timeout(notify_rust::Timeout::Never)
                 .action("answer", "Answer")
                 .action("decline", "Decline")
-                .action("default", "Open")
-                .show();
-            let handle = match shown {
+                .action("default", "Open");
+            apply_hints(&mut notification, "call.incoming", None);
+            let handle = match notification.show() {
                 Ok(h) => h,
                 Err(e) => {
                     log::warn!("could not show a call notification: {e}");
                     return;
                 }
             };
-            futures::executor::block_on(async {
-                let answered = handle.wait_for_action_async(|response| {
-                    use notify_rust::NotificationResponse as R;
-                    let event = match response {
-                        R::Default => crate::AppEvent::Open,
-                        R::Action(a) if a == "answer" => crate::AppEvent::AnswerCall(call),
-                        R::Action(a) if a == "decline" => crate::AppEvent::DeclineCall(call),
-                        _ => return,
-                    };
-                    let _ = opener.unbounded_send(event);
+            #[cfg(unix)]
+            {
+                futures::executor::block_on(async {
+                    let answered = handle.wait_for_action_async(|response| {
+                        use notify_rust::NotificationResponse as R;
+                        let event = match response {
+                            R::Default => crate::AppEvent::Open,
+                            R::Action(a) if a == "answer" => crate::AppEvent::AnswerCall(call),
+                            R::Action(a) if a == "decline" => crate::AppEvent::DeclineCall(call),
+                            _ => return,
+                        };
+                        let _ = opener.unbounded_send(event);
+                    });
+                    let answered = std::pin::pin!(answered);
+                    if let futures::future::Either::Right(_) =
+                        futures::future::select(answered, gone).await
+                    {
+                        handle.close_async().await;
+                    }
                 });
-                let answered = std::pin::pin!(answered);
-                if let futures::future::Either::Right(_) =
-                    futures::future::select(answered, gone).await
-                {
-                    handle.close_async().await;
-                }
-            });
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = gone;
+                let opener = opener.clone();
+                let _ = handle.wait_for_response(
+                    move |response: &notify_rust::NotificationResponse| {
+                        use notify_rust::NotificationResponse as R;
+                        let event = match response {
+                            R::Default => crate::AppEvent::Open,
+                            R::Action(a) if a == "answer" => crate::AppEvent::AnswerCall(call),
+                            R::Action(a) if a == "decline" => crate::AppEvent::DeclineCall(call),
+                            _ => return,
+                        };
+                        let _ = opener.unbounded_send(event);
+                    },
+                );
+            }
         });
     if let Err(e) = spawned {
         log::warn!("could not start a notification thread: {e}");
@@ -202,10 +241,8 @@ pub fn show(n: Shown, sound: bool, opener: Opener) {
                 .appname("wasabi")
                 .summary(&n.title)
                 .body(&escape(&n.body))
-                .hint(notify_rust::Hint::Category("im.received".into()))
-                .hint(notify_rust::Hint::DesktopEntry("wasabi".into()))
-                .hint(sound_hint(sound))
                 .action("default", "Open");
+            apply_hints(&mut notification, "im.received", Some(sound));
             let status = n.open_chat.as_deref() == Some(STATUS);
             // One chat: a button to answer it, with the cursor in its box.
             if n.open_chat.is_some() && !status {
@@ -218,6 +255,7 @@ pub fn show(n: Shown, sound: bool, opener: Opener) {
                     return;
                 }
             };
+            #[cfg(unix)]
             handle.wait_for_action(|action| {
                 let event = match (action, n.open_chat) {
                     ("default", _) if status => crate::AppEvent::Updates,
@@ -228,6 +266,26 @@ pub fn show(n: Shown, sound: bool, opener: Opener) {
                 };
                 let _ = opener.unbounded_send(event);
             });
+            #[cfg(not(unix))]
+            {
+                let opener = opener.clone();
+                let chat = n.open_chat.clone();
+                let _ = handle.wait_for_response(
+                    move |response: &notify_rust::NotificationResponse| {
+                        use notify_rust::NotificationResponse as R;
+                        let event = match (response, chat.as_deref()) {
+                            (R::Default, _) if status => crate::AppEvent::Updates,
+                            (R::Default, Some(chat)) => crate::AppEvent::OpenChat(chat.into()),
+                            (R::Default, None) => crate::AppEvent::Open,
+                            (R::Action(a), Some(chat)) if a == "reply" => {
+                                crate::AppEvent::ReplyTo(chat.into())
+                            }
+                            _ => return,
+                        };
+                        let _ = opener.unbounded_send(event);
+                    },
+                );
+            }
         });
     if let Err(e) = spawned {
         log::warn!("could not start a notification thread: {e}");
@@ -315,6 +373,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn sound_is_asked_for_or_held_back() {
         assert_eq!(

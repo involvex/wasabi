@@ -270,7 +270,7 @@ impl Picture {
         self.input.clone()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn decoder_id(&self) -> u32 {
         self.shared.decoder.id().unwrap_or_default()
     }

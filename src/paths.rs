@@ -1,6 +1,5 @@
 //! Where wasabi keeps its files.
 
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -40,17 +39,25 @@ impl Paths {
     /// Create the account folder readable only by the current user, and
     /// tighten it (and the wasabi folder above it) if it already exists.
     pub fn create_private(&self) -> Result<()> {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.account)
-            .context("create account folder")?;
-        let mut dir = Some(self.account.as_path());
-        for _ in 0..3 {
-            let Some(d) = dir else { break };
-            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
-                .with_context(|| format!("restrict {}", d.display()))?;
-            dir = d.parent();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&self.account)
+                .context("create account folder")?;
+            let mut dir = Some(self.account.as_path());
+            for _ in 0..3 {
+                let Some(d) = dir else { break };
+                std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
+                    .with_context(|| format!("restrict {}", d.display()))?;
+                dir = d.parent();
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(&self.account).context("create account folder")?;
         }
         Ok(())
     }

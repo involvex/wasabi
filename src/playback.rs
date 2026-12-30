@@ -349,10 +349,22 @@ pub fn system_video(account: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempF
         .suffix(".mp4")
         .tempfile_in(account)?;
     tmp.write_all(bytes)?;
-    let status = Command::new("xdg-open")
-        .arg(tmp.path())
-        .stdin(Stdio::null())
-        .status()?;
+    let status = {
+        #[cfg(windows)]
+        {
+            let mut command = Command::new("cmd");
+            command.args(["/C", "start", "", &tmp.path().to_string_lossy()]);
+            crate::ffmpeg::hide_window(&mut command);
+            command.stdin(Stdio::null()).status()?
+        }
+        #[cfg(not(windows))]
+        {
+            Command::new("xdg-open")
+                .arg(tmp.path())
+                .stdin(Stdio::null())
+                .status()?
+        }
+    };
     ensure!(status.success(), "Could not open the system video player");
     Ok(tmp)
 }

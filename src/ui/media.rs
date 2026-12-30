@@ -1643,8 +1643,16 @@ mod tests {
         assert!(taken().is_empty());
         for switch in [&over, &on] {
             switch.send_replace(true);
-            wait().await;
-            assert!(taken().starts_with(&[1, 2, 0]));
+            let mut frames = Vec::new();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+            while tokio::time::Instant::now() < deadline {
+                wait().await;
+                frames.extend(taken());
+                if frames.starts_with(&[1, 2, 0]) {
+                    break;
+                }
+            }
+            assert!(frames.starts_with(&[1, 2, 0]), "{frames:?}");
             switch.send_replace(false);
             wait().await;
             // It ends on the first frame, and stays there.

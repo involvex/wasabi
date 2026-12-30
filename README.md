@@ -7,12 +7,13 @@
 
 # wasabi
 
-**A fast WhatsApp desktop client for Linux, written in Rust.**
+**A fast WhatsApp desktop client for Linux and Windows, written in Rust.**
 
 Native and GPU-drawn. No browser, no Electron.
 
 ![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-dea584?logo=rust&logoColor=white)
 ![Linux](https://img.shields.io/badge/linux-X11%20%7C%20Wayland-39d891?logo=linux&logoColor=white)
+![Windows](https://img.shields.io/badge/windows-10%20%7C%2011-0078d4?logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)
 
 [Features](#features) · [Install](#install) · [Configuration](#configuration) · [Plugins](#plugins)
@@ -53,6 +54,21 @@ This adds wasabi to your app menu, under `~/.local`. Run `install.sh
 --uninstall` to remove it. To try it without installing, use
 `cargo run --release`.
 
+### Windows
+
+From PowerShell, with Rust (MSVC), the Visual Studio C++ build tools, and
+CMake:
+
+```powershell
+.\build.ps1
+.\build.ps1 -Run
+.\build.ps1 -Release
+```
+
+Put `ffmpeg` and `ffprobe` on `PATH` to play videos, other audio, and
+incoming video. Voice notes play without them. The tray icon and sending
+video from a camera are not on Windows yet; closing the window quits.
+
 Then link it from WhatsApp on your phone: **Settings → Linked devices**, and
 scan the QR code (or link with your phone number instead).
 
@@ -60,11 +76,11 @@ scan the QR code (or link with your phone number instead).
 
 | | |
 | --- | --- |
-| Data | `~/.local/share/wasabi/` (override with `$WASABI_DATA`) |
-| Settings | `~/.config/wasabi/settings.toml` |
-| Theme | `~/.config/wasabi/theme.toml` |
-| Shortcuts | `~/.config/wasabi/keymap.toml` |
-| Plugins | `~/.config/wasabi/plugins/` |
+| Data | Linux: `~/.local/share/wasabi/`. Windows: `%LOCALAPPDATA%\wasabi\`. Override with `$WASABI_DATA` |
+| Settings | Linux: `~/.config/wasabi/settings.toml`. Windows: `%APPDATA%\wasabi\settings.toml` |
+| Theme | Linux: `~/.config/wasabi/theme.toml`. Windows: `%APPDATA%\wasabi\theme.toml` |
+| Shortcuts | Linux: `~/.config/wasabi/keymap.toml`. Windows: `%APPDATA%\wasabi\keymap.toml` |
+| Plugins | Linux: `~/.config/wasabi/plugins/`. Windows: `%APPDATA%\wasabi\plugins\` |
 
 Unlinking deletes everything wasabi stored for that account.
 
@@ -112,7 +128,9 @@ network = ["example.com"]
 
 A plugin gets only the permissions you approve, reaches only the hosts it
 lists, and can be limited to chosen chats. Install one from the Plugins page,
-or drop `plugin.toml` and `plugin.wasm` into `~/.config/wasabi/plugins/<id>/`.
+or drop `plugin.toml` and `plugin.wasm` into the plugins folder:
+`~/.config/wasabi/plugins/<id>/` on Linux, `%APPDATA%\wasabi\plugins\<id>\`
+on Windows.
 
 ```sh
 rustup target add wasm32-wasip2

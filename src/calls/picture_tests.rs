@@ -188,7 +188,18 @@ fn a_dead_decoder_is_replaced_and_dropping_reaps_it() {
     let sink = picture.sink();
     drop(picture);
     assert!(sink.is_closed());
+    #[cfg(unix)]
     assert!(!std::path::Path::new(&format!("/proc/{second}")).exists());
+    #[cfg(windows)]
+    {
+        let mut command = Command::new("tasklist");
+        crate::ffmpeg::hide_window(&mut command);
+        let out = command
+            .args(["/FI", &format!("PID eq {second}"), "/NH"])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains(&second.to_string()));
+    }
 }
 
 /// A plain generator, so the runs repeat.

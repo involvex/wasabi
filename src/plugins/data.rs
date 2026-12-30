@@ -4,7 +4,6 @@
 //! It is opened for each call rather than held open, so unlinking, which
 //! removes the account folder, never leaves a handle on a deleted file.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -21,12 +20,14 @@ pub(super) fn path(db: &Path) -> PathBuf {
 
 fn open(path: &Path) -> Result<Connection, String> {
     // Readable by the user alone; SQLite gives its journal the same mode.
-    std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(failed)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(failed)?;
     let conn =
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(failed)?;
     conn.execute_batch(
@@ -146,7 +147,6 @@ mod tests {
 
     #[test]
     fn it_stays_across_reopening_until_forgotten() {
-        use std::os::unix::fs::PermissionsExt;
         let (_dir, p) = db();
         set(&p, "one", "a", Some("1")).unwrap();
         set(&p, "one", "a", Some("2\0é")).unwrap();
@@ -155,8 +155,12 @@ mod tests {
         // Every call opens the file again.
         assert_eq!(get(&p, "one", "a"), Ok(Some("2\0é".into())));
         assert_eq!(get(&p, "one", "b"), Ok(Some(String::new())));
-        let mode = std::fs::metadata(&p).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         set(&p, "one", "b", None).unwrap();
         assert_eq!(get(&p, "one", "b"), Ok(None));
         forget(&p, "one").unwrap();

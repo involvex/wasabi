@@ -52,9 +52,17 @@ pub struct Camera {
 /// The cameras plugged in. Looks only at what the system says about them:
 /// none is opened.
 pub fn cameras() -> Vec<Camera> {
-    cameras_in(Path::new("/sys/class/video4linux"), Path::new("/dev"))
+    #[cfg(target_os = "linux")]
+    {
+        cameras_in(Path::new("/sys/class/video4linux"), Path::new("/dev"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn cameras_in(system: &Path, devices: &Path) -> Vec<Camera> {
     let read = |path: PathBuf| std::fs::read_to_string(path).unwrap_or_default();
     let mut found: Vec<(u32, Camera)> = std::fs::read_dir(system)
@@ -278,19 +286,26 @@ fn camera_args(input: Option<&Path>) -> Vec<OsString> {
     match input {
         // A size every camera has; it gives the nearest it can.
         Some(path) => {
-            args.extend(
-                [
-                    "-f",
-                    "v4l2",
-                    "-framerate",
-                    "30",
-                    "-video_size",
-                    "640x480",
-                    "-i",
-                ]
-                .map(OsString::from),
-            );
-            args.push(path.into());
+            #[cfg(target_os = "linux")]
+            {
+                args.extend(
+                    [
+                        "-f",
+                        "v4l2",
+                        "-framerate",
+                        "30",
+                        "-video_size",
+                        "640x480",
+                        "-i",
+                    ]
+                    .map(OsString::from),
+                );
+                args.push(path.into());
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = path;
+            }
         }
         None => args.extend(
             ["-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30"].map(OsString::from),
@@ -325,6 +340,7 @@ fn camera_args(input: Option<&Path>) -> Vec<OsString> {
 /// Start the camera and wait for its first frame.
 fn open(shared: &Arc<Shared>, program: &OsStr, input: Option<&Path>) -> Result<()> {
     let mut command = Command::new(program);
+    crate::ffmpeg::hide_window(&mut command);
     command.args(camera_args(input));
     let (_, mut output, mut errors) = shared.camera.spawn(command, false)?;
     thread::spawn(move || io::copy(&mut errors, &mut io::sink()));
@@ -468,7 +484,9 @@ impl Encoder {
     /// Whether it really encodes here: being built in says nothing about the
     /// hardware.
     fn works(self, program: &OsStr) -> bool {
-        Command::new(program)
+        let mut command = Command::new(program);
+        crate::ffmpeg::hide_window(&mut command);
+        command
             .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
             .args(self.device())
             .args(["-f", "lavfi", "-i", "color=size=640x360:rate=20"])
@@ -484,7 +502,9 @@ impl Encoder {
 
 /// Whether `ffmpeg -<list>` names `word`.
 fn lists(program: &OsStr, list: &str, word: &str) -> bool {
-    Command::new(program)
+    let mut command = Command::new(program);
+    crate::ffmpeg::hide_window(&mut command);
+    command
         .args(["-hide_banner", list])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -497,8 +517,15 @@ fn lists(program: &OsStr, list: &str, word: &str) -> bool {
 fn tools(camera: bool) -> Option<(OsString, Encoder)> {
     let ours = crate::ffmpeg::command("ffmpeg").get_program().to_owned();
     [ours, "ffmpeg".into()].into_iter().find_map(|program| {
-        if camera && !lists(&program, "-devices", "v4l2") {
-            return None;
+        if camera {
+            #[cfg(not(target_os = "linux"))]
+            {
+                return None;
+            }
+            #[cfg(target_os = "linux")]
+            if !lists(&program, "-devices", "v4l2") {
+                return None;
+            }
         }
         let encoder = ENCODERS
             .into_iter()
@@ -577,6 +604,7 @@ fn encode(shared: &Arc<Shared>, program: &OsStr, encoder: Encoder) {
 fn spawn_encoder(shared: &Arc<Shared>, program: &OsStr, encoder: Encoder) -> Result<ChildStdin> {
     let epoch = shared.epoch.fetch_add(1, Relaxed) + 1;
     let mut command = Command::new(program);
+    crate::ffmpeg::hide_window(&mut command);
     command.args(encoder_args(encoder));
     let (input, output, mut errors) = shared.encoder.spawn(command, true)?;
     thread::spawn(move || io::copy(&mut errors, &mut io::sink()));

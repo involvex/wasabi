@@ -596,21 +596,52 @@ impl Wasabi {
 /// file it was opened on, so a database replaced after unlinking is reopened.
 struct Reader {
     path: std::path::PathBuf,
-    /// Device and inode of the file it was opened on.
-    file: (u64, u64),
+    /// Identity of the file it was opened on: device and inode on Unix,
+    /// length and modified time elsewhere.
+    file: FileId,
     store: Store,
 }
 static READER: std::sync::Mutex<Option<Reader>> = std::sync::Mutex::new(None);
+
+/// What tells a replaced database from the one already open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    a: u64,
+    b: u64,
+}
+
+fn file_id(file: &std::fs::Metadata) -> FileId {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        FileId {
+            a: file.dev(),
+            b: file.ino(),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = file
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        FileId {
+            a: file.len(),
+            b: modified,
+        }
+    }
+}
 
 fn read<T: Default>(
     paths: &Paths,
     f: impl FnOnce(&Store) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    use std::os::unix::fs::MetadataExt;
     let Ok(file) = std::fs::metadata(&paths.app_db) else {
         return Ok(T::default());
     };
-    let id = (file.dev(), file.ino());
+    let id = file_id(&file);
     let mut reader = READER.lock().unwrap_or_else(|e| e.into_inner());
     if !matches!(&*reader, Some(r) if r.path == paths.app_db && r.file == id) {
         *reader = Some(Reader {

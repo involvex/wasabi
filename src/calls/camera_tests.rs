@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::sync::Mutex;
 
 use wacore::voip::AnnexBAuSplitter;
@@ -11,7 +12,7 @@ fn can_encode() -> bool {
 }
 
 enum Seen {
-    Preview(Instant, Vec<u8>),
+    Preview(#[cfg_attr(windows, allow(dead_code))] Instant, Vec<u8>),
     Stopped(Option<&'static str>),
 }
 
@@ -50,7 +51,20 @@ fn unit(source: &async_channel::Receiver<TimedVideoFrame>) -> TimedVideoFrame {
 }
 
 fn gone(pid: u32) -> bool {
-    !Path::new(&format!("/proc/{pid}")).exists()
+    #[cfg(unix)]
+    {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("tasklist");
+        crate::ffmpeg::hide_window(&mut command);
+        command
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .map(|out| !String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
+            .unwrap_or(true)
+    }
 }
 
 /// Mean difference per byte.
@@ -404,6 +418,7 @@ fn a_bare_stream_splits_the_same_however_it_is_cut() {
 }
 
 /// Processor time a process has used, in seconds (100 ticks a second).
+#[cfg(unix)]
 fn used(pid: u32) -> f64 {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     let fields: Vec<&str> = stat
@@ -421,6 +436,7 @@ fn used(pid: u32) -> f64 {
     (ticks(11) + ticks(12)) / 100.
 }
 
+#[cfg(unix)]
 fn spread(mut ms: Vec<f64>) -> String {
     ms.sort_by(f64::total_cmp);
     let at = |q: f64| ms[((ms.len() - 1) as f64 * q) as usize];
@@ -433,6 +449,7 @@ fn spread(mut ms: Vec<f64>) -> String {
 }
 
 /// `cargo test -- --ignored --nocapture delays`
+#[cfg(unix)]
 #[test]
 #[ignore = "a measurement, not a check"]
 fn delays_and_processor_use() {

@@ -9,7 +9,6 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -31,18 +30,63 @@ const STALL: Duration = Duration::from_secs(10);
 /// name, so nothing is left behind however wasabi ends. In memory if it can
 /// be; `fallback` is used otherwise, when the file may touch a disk.
 pub fn private_copy(bytes: &[u8], fallback: Option<&Path>) -> Result<File> {
-    let mut file = tempfile::tempfile_in("/dev/shm").or_else(|e| match fallback {
-        Some(dir) => tempfile::tempfile_in(dir),
-        None => Err(e),
-    })?;
+    let mut file = {
+        #[cfg(unix)]
+        {
+            tempfile::tempfile_in("/dev/shm").or_else(|e| match fallback {
+                Some(dir) => tempfile::tempfile_in(dir),
+                None => Err(e),
+            })?
+        }
+        #[cfg(not(unix))]
+        {
+            match fallback {
+                Some(dir) => tempfile::tempfile_in(dir)?,
+                None => tempfile::tempfile()?,
+            }
+        }
+    };
     file.write_all(bytes)?;
     Ok(file)
+}
+
+/// Read `buf` at `offset` without moving a shared cursor, so every child
+/// and the player can look at the same file.
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_at(file, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+    }
+}
+
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        match read_at(file, buf, offset) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "the file ended",
+                ));
+            }
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// All of a [`private_copy`], whatever has read it since.
 pub fn contents(file: &File) -> Result<Vec<u8>> {
     let mut bytes = vec![0; usize::try_from(file.metadata()?.len())?];
-    file.read_exact_at(&mut bytes, 0)?;
+    read_exact_at(file, &mut bytes, 0)?;
     Ok(bytes)
 }
 
@@ -192,10 +236,34 @@ const SAFE: [&str; 6] = [
     "36000000",
 ];
 /// The file is on standard input. Reopening it this way lets ffmpeg seek,
-/// and gives each child its own position.
+/// and gives each child its own position. Windows has no `/proc/self/fd`,
+/// so playback there uses a named copy instead (see [`ffmpeg_input`]).
+#[cfg(unix)]
 const INPUT: &str = "file:/proc/self/fd/0";
 
-fn probe_args(demuxer: &str) -> Vec<String> {
+/// How ffmpeg is given the private file: stdin on Unix, a named path on
+/// Windows, where stdin cannot be reopened for seeking.
+fn ffmpeg_input(file: &File) -> Result<(String, Option<tempfile::NamedTempFile>)> {
+    #[cfg(unix)]
+    {
+        let _ = file;
+        Ok((INPUT.to_string(), None))
+    }
+    #[cfg(not(unix))]
+    {
+        let mut named = tempfile::Builder::new()
+            .prefix("wasabi-")
+            .tempfile()
+            .context("This can't be played here")?;
+        let bytes = contents(file)?;
+        named.write_all(&bytes)?;
+        named.flush()?;
+        let path = named.path().to_string_lossy().into_owned();
+        Ok((path, Some(named)))
+    }
+}
+
+fn probe_args(demuxer: &str, input: &str) -> Vec<String> {
     let mut args: Vec<String> = SAFE.map(String::from).into();
     args.extend(
         [
@@ -205,7 +273,7 @@ fn probe_args(demuxer: &str) -> Vec<String> {
             "-f",
             demuxer,
             "-i",
-            INPUT,
+            input,
         ]
         .map(String::from),
     );
@@ -213,7 +281,7 @@ fn probe_args(demuxer: &str) -> Vec<String> {
 }
 
 /// The start of a decoding command: where to start reading, and from what.
-fn input_args(demuxer: &str, at: f64, looped: bool) -> Vec<String> {
+fn input_args(demuxer: &str, at: f64, looped: bool, input: &str) -> Vec<String> {
     let mut args: Vec<String> = vec!["-nostdin".into()];
     args.extend(SAFE.map(String::from));
     args.extend(["-threads".into(), "2".into()]);
@@ -221,14 +289,21 @@ fn input_args(demuxer: &str, at: f64, looped: bool) -> Vec<String> {
         args.extend(["-stream_loop".into(), "-1".into()]);
     }
     args.extend(["-ss".into(), format!("{:.3}", at.max(0.))]);
-    args.extend(["-f", demuxer, "-i", INPUT].map(String::from));
+    args.extend(["-f".into(), demuxer.into(), "-i".into(), input.into()]);
     args
 }
 
 /// Frames at a steady `fps` of the file's own time, so frame `i` is at
 /// `at + i / fps`.
-fn video_args(demuxer: &str, at: f64, looped: bool, fps: f64, info: &Info) -> Vec<String> {
-    let mut args = input_args(demuxer, at, looped);
+fn video_args(
+    demuxer: &str,
+    at: f64,
+    looped: bool,
+    fps: f64,
+    info: &Info,
+    input: &str,
+) -> Vec<String> {
+    let mut args = input_args(demuxer, at, looped, input);
     let filter = format!("fps={fps:.4},scale={}:{}", info.width, info.height);
     args.extend(
         [
@@ -240,8 +315,15 @@ fn video_args(demuxer: &str, at: f64, looped: bool, fps: f64, info: &Info) -> Ve
     args
 }
 
-fn audio_args(demuxer: &str, at: f64, speed: f64, channels: u16, rate: u32) -> Vec<String> {
-    let mut args = input_args(demuxer, at, false);
+fn audio_args(
+    demuxer: &str,
+    at: f64,
+    speed: f64,
+    channels: u16,
+    rate: u32,
+    input: &str,
+) -> Vec<String> {
+    let mut args = input_args(demuxer, at, false, input);
     let filter = format!("aresample=async=1:first_pts=0,atempo={speed}");
     let (channels, rate) = (channels.to_string(), rate.to_string());
     args.extend(
@@ -297,7 +379,17 @@ impl Procs {
         ensure!(!children.stopped, "Closed");
         let mut child = crate::ffmpeg::command(program)
             .args(args)
-            .stdin(Stdio::from(file.try_clone()?))
+            .stdin({
+                #[cfg(unix)]
+                {
+                    Stdio::from(file.try_clone()?)
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = file;
+                    Stdio::null()
+                }
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -316,8 +408,8 @@ impl Procs {
     }
 }
 
-fn probe(procs: &Arc<Procs>, file: &File, demuxer: &str) -> Result<Info> {
-    let (out, proc) = procs.spawn("ffprobe", probe_args(demuxer), file)?;
+fn probe(procs: &Arc<Procs>, file: &File, demuxer: &str, input: &str) -> Result<Info> {
+    let (out, proc) = procs.spawn("ffprobe", probe_args(demuxer, input), file)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut text = String::new();
@@ -388,7 +480,14 @@ impl Sound {
             other => bail!("Sound output format {other} isn't supported"),
         }?;
         stream.play()?;
-        let args = audio_args(demuxer, at, speed, config.channels, config.sample_rate);
+        let args = audio_args(
+            demuxer,
+            at,
+            speed,
+            config.channels,
+            config.sample_rate,
+            &shared.input,
+        );
         let (mut out, proc) = shared.procs.spawn("ffmpeg", args, &shared.file)?;
         let per_second = f64::from(config.sample_rate) * f64::from(config.channels);
         // Half a second ahead is plenty.
@@ -530,11 +629,28 @@ pub struct Status {
 
 struct Shared {
     file: Arc<File>,
+    /// What ffmpeg is told to open: stdin on Unix, a named copy on Windows.
+    input: String,
+    /// Kept so the named copy lives as long as playback.
+    _named: Option<tempfile::NamedTempFile>,
     procs: Arc<Procs>,
     gain: Arc<Gain>,
     status: Mutex<Status>,
     /// Speed in halves: 2 is 1×.
     speed: AtomicU64,
+}
+
+fn shared_for(file: Arc<File>, gain: Gain) -> Result<Shared> {
+    let (input, named) = ffmpeg_input(&file)?;
+    Ok(Shared {
+        file,
+        input,
+        _named: named,
+        procs: Default::default(),
+        gain: Arc::new(gain),
+        status: Default::default(),
+        speed: AtomicU64::new(2),
+    })
 }
 
 enum Order {
@@ -574,17 +690,38 @@ pub fn play(
     show: impl FnMut(u32, u32, Vec<u8>) + Send + 'static,
     changed: impl Fn() + Send + 'static,
 ) -> Playback {
-    let shared = Arc::new(Shared {
-        file,
-        procs: Default::default(),
-        gain: Arc::new(Gain {
-            paused: AtomicBool::new(false),
-            muted: AtomicBool::new(options.muted),
-            volume: AtomicU64::new((options.volume.clamp(0., 1.) * 1000.) as u64),
-        }),
-        status: Default::default(),
-        speed: AtomicU64::new(2),
-    });
+    let gain = Gain {
+        paused: AtomicBool::new(false),
+        muted: AtomicBool::new(options.muted),
+        volume: AtomicU64::new((options.volume.clamp(0., 1.) * 1000.) as u64),
+    };
+    let shared = match shared_for(file.clone(), gain) {
+        Ok(shared) => Arc::new(shared),
+        Err(error) => {
+            log::warn!("video: {error:#}");
+            let status = Status {
+                error: Some(error.to_string()),
+                ..Status::default()
+            };
+            changed();
+            return Playback {
+                shared: Arc::new(Shared {
+                    file,
+                    input: String::new(),
+                    _named: None,
+                    procs: Default::default(),
+                    gain: Arc::new(Gain {
+                        paused: AtomicBool::new(false),
+                        muted: AtomicBool::new(true),
+                        volume: AtomicU64::new(0),
+                    }),
+                    status: Mutex::new(status),
+                    speed: AtomicU64::new(2),
+                }),
+                orders: mpsc::channel().0,
+            };
+        }
+    };
     let (orders, inbox) = mpsc::channel();
     let running = shared.clone();
     std::thread::spawn(move || {
@@ -605,17 +742,14 @@ pub fn play(
 /// it plays, so a long one takes no more memory than a short one.
 pub fn play_sound(bytes: &[u8], stop: &mpsc::Receiver<()>) -> Result<bool> {
     let demuxer = sound_demuxer(bytes).context("This format can't be played here")?;
-    let shared = Arc::new(Shared {
-        file: Arc::new(private_copy(bytes, None)?),
-        procs: Default::default(),
-        gain: Arc::new(Gain {
+    let shared = Arc::new(shared_for(
+        Arc::new(private_copy(bytes, None)?),
+        Gain {
             paused: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             volume: AtomicU64::new(1000),
-        }),
-        status: Default::default(),
-        speed: AtomicU64::new(2),
-    });
+        },
+    )?);
     let mut sound = Sound::start(&shared, demuxer, 0., 1.)?;
     sound.ring.held.store(false, Relaxed);
     let began = Instant::now();
@@ -740,7 +874,7 @@ impl Run {
         let speed = shared.speed.load(Relaxed) as f64 / 2.;
         // Faster playback asks for fewer of the file's frames, not more work.
         let fps = info.fps / speed;
-        let args = video_args(demuxer, at, looped, fps, info);
+        let args = video_args(demuxer, at, looped, fps, info, &shared.input);
         let (mut out, proc) = shared.procs.spawn("ffmpeg", args, &shared.file)?;
         let size = info.width as usize * info.height as usize * 4;
         let (tx, frames) = mpsc::sync_channel(FRAMES_AHEAD);
@@ -840,10 +974,10 @@ fn run(
     changed: &dyn Fn(),
 ) -> Result<()> {
     let mut head = [0; 12];
-    let read = shared.file.read_at(&mut head, 0)?;
+    let read = read_at(&shared.file, &mut head, 0)?;
     let demuxer = demuxer(&head[..read]).context("This format can't be played here")?;
     let looped = options.looped;
-    let info = probe(&shared.procs, &shared.file, demuxer)?.within(options.longest);
+    let info = probe(&shared.procs, &shared.file, demuxer, &shared.input)?.within(options.longest);
     lock(&shared.status).info = Some(info);
     changed();
     let mut at = 0.;
@@ -983,18 +1117,28 @@ mod tests {
     #[test]
     fn decoding_is_fixed_to_the_private_file() {
         let info = parse_probe(PROBED).unwrap();
+        let input = {
+            #[cfg(unix)]
+            {
+                INPUT
+            }
+            #[cfg(not(unix))]
+            {
+                "C:\\tmp\\clip"
+            }
+        };
         for args in [
-            video_args("mov", 2.5, false, 30., &info),
-            audio_args("mov", 2.5, 1.5, 2, 48000),
+            video_args("mov", 2.5, false, 30., &info, input),
+            audio_args("mov", 2.5, 1.5, 2, 48000, input),
         ] {
             let joined = args.join(" ");
             assert!(joined.starts_with("-nostdin "));
             assert!(joined.contains("-protocol_whitelist file,pipe"));
-            assert!(joined.contains("-ss 2.500 -f mov -i file:/proc/self/fd/0"));
+            assert!(joined.contains(&format!("-ss 2.500 -f mov -i {input}")));
             assert!(joined.ends_with("pipe:1"));
         }
         assert!(
-            video_args("mov", 0., true, 30., &info)
+            video_args("mov", 0., true, 30., &info, input)
                 .join(" ")
                 .contains("-stream_loop -1")
         );

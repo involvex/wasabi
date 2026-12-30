@@ -37,7 +37,9 @@ impl Default for Placement {
 
 impl Placement {
     fn path() -> Option<std::path::PathBuf> {
-        Some(dirs::state_dir()?.join("wasabi/window.toml"))
+        dirs::state_dir()
+            .or_else(dirs::config_dir)
+            .map(|dir| dir.join("wasabi/window.toml"))
     }
 
     pub fn load() -> Self {

@@ -3,6 +3,7 @@
 use image::{RgbaImage, imageops};
 
 /// The icon at `size` pixels square, or None if it can't be read.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn rgba(size: u32) -> Option<RgbaImage> {
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?;
     Some(imageops::resize(
