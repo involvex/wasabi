@@ -227,28 +227,30 @@ pub(crate) fn round_button(key: &'static str, label: &'static str, name: Icon) -
 }
 
 /// The top of every side panel: 64 high, the title large. Buttons for the
-/// right are added by the caller. The title moves the window.
+/// right are added by the caller. The whole row moves the window.
 pub(crate) fn header(back: Option<El>, title: impl Into<String>) -> El {
     let title = text(title.into())
         .font(style(22., 700.))
         .color(color(theme::text()))
         .truncate();
     let left = if back.is_some() { 12. } else { 20. };
-    row()
-        .h(64.)
-        .pl(left)
-        .pr(20.)
-        .gap(8.)
-        .center_y()
-        .when_some(back, |d, back| d.child(back))
-        .child(frame::drag(
-            col()
-                .grow(1.)
-                .min_w(0.)
-                .h_full()
-                .justify_center()
-                .child(title),
-        ))
+    frame::drag(
+        row()
+            .h(64.)
+            .pl(left)
+            .pr(20.)
+            .gap(8.)
+            .center_y()
+            .when_some(back, |d, back| d.child(back))
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .h_full()
+                    .justify_center()
+                    .child(title),
+            ),
+    )
 }
 
 /// A row of a list: add it inside `px(10.)` so the highlight is inset.

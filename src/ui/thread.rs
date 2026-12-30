@@ -8,47 +8,10 @@ use super::*;
 
 /// What to do with no chat open.
 fn shortcuts() -> El {
-    let tile = |id: &'static str, label: &'static str, name: Icon| {
-        col()
-            .key(id)
-            .w(80.)
-            .center_y()
-            .gap(10.)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .cursor(Cursor::Pointer)
-            .press_scale(0.96)
-            .child(
-                el().size(64., 64.)
-                    .center()
-                    .radius(16.)
-                    .fill(color(theme::panel()))
-                    .border(1., color(theme::border()))
-                    .hover_fill(color(theme::raised()))
-                    .child(icon(name, 24.).color(color(theme::muted()))),
-            )
-            .child(muted(label))
-    };
-    row()
-        .pt(24.)
-        .gap(4.)
-        .child(
-            tile("empty-new-chat", "New chat", Icon::Plus)
-                .on_press(|s: &mut Wasabi, tx: &mut Tx| s.open_new_chat(tx)),
-        )
-        .child(
-            tile("empty-new-group", "New group", Icon::Users)
-                .on_press(|s: &mut Wasabi, tx: &mut Tx| s.ask(prompt::Ask::NewGroup, "", tx)),
-        )
-        .child(
-            tile("empty-starred", "Starred", Icon::Star)
-                .on_press(|s: &mut Wasabi, tx: &mut Tx| s.navigate(nav::Page::Starred, false, tx)),
-        )
-        .child(
-            tile("empty-settings", "Settings", Icon::Settings)
-                .on_press(|s: &mut Wasabi, tx: &mut Tx| s.navigate(nav::Page::Settings, false, tx)),
-        )
+    el().pt(16.).child(
+        super::rt::pill_button("empty-new-chat", "New chat", Some(theme::accent()))
+            .on_press(|s: &mut Wasabi, tx: &mut Tx| s.open_new_chat(tx)),
+    )
 }
 
 impl Wasabi {
@@ -59,24 +22,32 @@ impl Wasabi {
                 .min_w(0.)
                 .h_full()
                 .fill(color(theme::chrome()))
-                .child(centered(if self.selected.is_some() {
-                    super::rt::spinner(32., color(theme::accent()))
-                } else {
-                    col()
-                        .center_y()
-                        .gap(8.)
-                        .child(icon(Icon::MessageCircleMore, 48.).color(color(theme::accent())))
-                        .child(
-                            text("wasabi")
-                                .font(style(20., 600.))
-                                .color(color(theme::text())),
-                        )
-                        .child(muted("Select a chat to start messaging"))
-                        .child(shortcuts())
-                }))
                 .child(frame::drag(
-                    el().pin(Some(0.), Some(0.), Some(0.), None).h(64.),
-                ));
+                    row()
+                        .h(64.)
+                        .w_full()
+                        .pr(self.header_padding())
+                        .border_sides([0., 0., 1., 0.], color(theme::border())),
+                ))
+                .child(
+                    centered(if self.selected.is_some() {
+                        super::rt::spinner(32., color(theme::accent()))
+                    } else {
+                        col()
+                            .center_y()
+                            .gap(8.)
+                            .child(icon(Icon::MessageCircleMore, 48.).color(color(theme::accent())))
+                            .child(
+                                text("wasabi")
+                                    .font(style(20., 600.))
+                                    .color(color(theme::text())),
+                            )
+                            .child(muted("Select a chat to start messaging"))
+                            .child(shortcuts())
+                    })
+                    .grow(1.)
+                    .min_h(0.),
+                );
         };
         let is_channel = updates::is_channel(&thread.jid);
         let older = (thread.reached_start

@@ -75,6 +75,8 @@ pub struct Wasabi {
     /// The window's size when last drawn, in points.
     window: Cell<(f32, f32)>,
     maximized: Cell<bool>,
+    /// Caption controls' leading and trailing insets from the last draw.
+    chrome: Cell<(f32, f32)>,
     /// The window has the keyboard.
     focused: bool,
     keys: keys::Keys,
@@ -315,6 +317,7 @@ impl Wasabi {
             app,
             window: Cell::new((1360., 920.)),
             maximized: Cell::new(false),
+            chrome: Cell::new((0., 0.)),
             focused: false,
             keys: keys::Keys::load(&[]),
             calls: Default::default(),
@@ -504,6 +507,10 @@ impl Wasabi {
         self.window.set((width, height));
         self.maximized.set(cx.is_maximized());
         self.follow_system(cx.system_dark());
+        let insets = cx.chrome_insets();
+        self.chrome.set((insets.leading, insets.trailing));
+        cx.caption_color(color(theme::text()));
+        cx.titlebar_height(layout::TITLEBAR);
         // Named, or Rune takes one screen for another and slides its parts over.
         // A call put away sits above the app, which gets what is left.
         let bar = self.call_bar(width);
@@ -511,9 +518,9 @@ impl Wasabi {
         self.window.set((width, height - under));
         let body = match &self.link {
             Link::Pairing { qr } => self.render_link(qr.clone()).key("link"),
-            Link::Starting if self.chats.is_empty() => {
-                centered(muted("Connecting to WhatsApp…")).key("connecting")
-            }
+            Link::Starting if self.chats.is_empty() => self
+                .framed(centered(muted("Connecting to WhatsApp…")))
+                .key("connecting"),
             _ => self.render_main().key("home"),
         };
         self.window.set((width, height));
@@ -543,30 +550,58 @@ impl Wasabi {
         el().key("root")
             .size(width, height)
             .fill(color(theme::bg()))
-            .when(!self.maximized.get(), |d| {
-                d.border(1., color(theme::border()))
-            })
             .child(body)
             .children(
                 self.call_screen(width, height)
                     .map(|screen| screen.absolute(0., 0.)),
             )
-            .child(self.controls())
             .children(
                 layers
                     .into_iter()
                     .flatten()
                     .map(|layer| el().absolute(0., 0.).size(width, height).child(layer)),
             )
-            .children(frame::edges(!self.maximized.get()))
+    }
+
+    /// Link and connecting screens have no header of their own: a 64-point
+    /// band at the top moves the window.
+    fn framed(&self, body: El) -> El {
+        col()
+            .w_full()
+            .h_full()
+            .child(frame::band(self.caption_leading(), self.caption_trailing()))
+            .child(body.grow(1.).min_h(0.))
+    }
+
+    pub(super) fn caption_leading(&self) -> f32 {
+        self.chrome.get().0
+    }
+
+    pub(super) fn caption_trailing(&self) -> f32 {
+        self.chrome.get().1
+    }
+
+    /// The icon bar is at least as wide as the caption controls on that side.
+    pub(super) fn rail_width(&self) -> f32 {
+        layout::RAIL.max(self.caption_leading())
+    }
+
+    pub(in crate::ui) fn columns(&self) -> layout::Layout {
+        let (width, _) = self.window.get();
+        layout::Layout::with_rail(
+            width,
+            self.placement.inbox,
+            self.placement.info,
+            self.rail_width(),
+        )
     }
 
     fn render_main(&self) -> El {
         let (width, height) = self.window.get();
-        let l = layout::Layout::new(width, self.placement.inbox, self.placement.info);
+        let l = self.columns();
         let panel = self.panel_layer(&l);
         let docked = panel.is_some() && !l.overlay;
-        let space = width - layout::RAIL - l.inbox - if docked { l.info } else { 0. };
+        let space = width - l.rail - l.inbox - if docked { l.info } else { 0. };
         let main = el()
             .key("main")
             .size(space, height)
@@ -582,7 +617,7 @@ impl Wasabi {
             .child(self.render_sidebar(l.inbox))
             .child(main)
             .children(panel)
-            .child(self.divider(layout::Divider::Inbox, layout::RAIL + l.inbox))
+            .child(self.divider(layout::Divider::Inbox, l.rail + l.inbox))
             .when(docked, |d| {
                 d.child(self.divider(layout::Divider::Info, width - l.info))
             })

@@ -66,13 +66,13 @@ impl Wasabi {
     pub(super) fn rail(&self) -> El {
         let standard = !self.plugins.open && self.page == Page::Chats;
         col()
-            .w(layout::RAIL)
+            .w(self.rail_width())
             .h_full()
             .fill(color(theme::chrome()))
             .items_center()
             // Level with the title beside it.
             .pt(12.)
-            .pb(10.)
+            .pb(12.)
             .gap(4.)
             .child(
                 item(
@@ -101,11 +101,20 @@ impl Wasabi {
                 )
                 .on_press(|s: &mut Wasabi, tx: &mut Tx| s.navigate(Page::Chats, true, tx)),
             )
-            .child(frame::drag(el().grow(1.).w_full()))
+            .child(
+                item(
+                    "starred-rail",
+                    "Starred messages",
+                    Icon::Star,
+                    !self.plugins.open && self.page == Page::Starred,
+                )
+                .on_press(|s: &mut Wasabi, tx: &mut Tx| s.navigate(Page::Starred, false, tx)),
+            )
             .child(
                 item("plugins-rail", "Plugins", Icon::Puzzle, self.plugins.open)
                     .on_press(|s: &mut Wasabi, tx: &mut Tx| s.open_plugins(tx)),
             )
+            .child(frame::drag(el().grow(1.).w_full()))
             .child(
                 item(
                     "settings-rail",
@@ -201,8 +210,7 @@ impl Wasabi {
                 })
         };
         // A narrow list has no room for the fourth chip: it joins the others.
-        let width = self.window.get().0;
-        let list = layout::Layout::new(width, self.placement.inbox, self.placement.info).inbox;
+        let list = self.columns().inbox;
         // The counts take room too: a gap and about 7 px a digit.
         let counts: f32 = [Unread, Favourites]
             .map(waiting)

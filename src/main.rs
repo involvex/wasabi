@@ -110,15 +110,14 @@ fn main() {
     drop(rune::el().transition(rune::Transition::scale(0.99)));
     let mut app = rune::App::new_with(spec, init)
         .app_id("wasabi")
-        // The view draws its own frame, title area and window buttons.
+        // Rune draws the caption buttons over the 64-point header band.
+        // Opaque, so the first frame does not wait for the graphics card.
         .window_options({
             let mut options = rune::WindowOptions::default();
-            // Opaque, so Rune can draw the first frame without waiting for
-            // the graphics card. A transparent window stays blank until then.
-            options.borderless = true;
             options.min_size = Some((760., 560.));
             options
         })
+        .titlebar(rune::Titlebar::new(64.).own_frame(true))
         // Quitting is always decided here: on close (per the setting) or from the tray.
         .keep_running()
         // In the tray, hold no graphics memory.

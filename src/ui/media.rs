@@ -15,7 +15,7 @@ use rune::{
 use tokio::sync::{mpsc::UnboundedSender, oneshot, watch};
 
 use super::rt::{BODY, SMALL, SharedString, When, color, style};
-use super::{Icon, Wasabi, icon, theme, video};
+use super::{Icon, Wasabi, frame, icon, theme, video};
 use crate::media::{Fit, LoadError, Preview};
 use crate::model::{Kind, MediaKey, Message};
 use crate::wa::Command;
@@ -1019,18 +1019,20 @@ fn round_button(id: &'static str, name: &'static str, side: f32, glyph: El) -> E
 /// done with it. `zoom` is how far a photo is enlarged.
 fn top_bar(app: &Wasabi, m: Option<Message>, zoom: Option<f32>) -> El {
     let white = color(0xffffff);
-    let bar = row()
-        .key("viewer-bar")
-        .pin(Some(0.), Some(0.), Some(0.), None)
-        .h(64.)
-        .px(20.)
-        .gap(12.)
-        .center_y()
-        .justify_between()
-        // Between the buttons isn't outside the photo.
-        .hit()
-        .on_press(|_: &mut Wasabi| {})
-        .transition(Transition::move_edge(Edge::Top));
+    let bar = frame::drag(
+        row()
+            .key("viewer-bar")
+            .pin(Some(0.), Some(0.), Some(0.), None)
+            .h(64.)
+            .pl(20. + app.caption_leading())
+            .pr(20. + app.caption_trailing())
+            .gap(12.)
+            .center_y()
+            .justify_between()
+            // Between the buttons isn't outside the photo.
+            .hit()
+            .transition(Transition::move_edge(Edge::Top)),
+    );
     let action = |id: &'static str, name: &'static str, glyph: Icon| {
         round_button(id, name, 40., icon(glyph, 21.).color(white)).hover_fill(white.alpha(0.12))
     };

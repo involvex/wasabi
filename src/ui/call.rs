@@ -13,8 +13,9 @@ use crate::model::{Kind, Link};
 use crate::notify;
 use crate::wa::{CallCommand, Command, Screens};
 
-/// The height of the bar above the app during a call.
-pub(super) const BAR: f32 = 40.;
+/// The height of the bar above the app during a call. Matches the titlebar
+/// so caption buttons sit on the bar, not on the headers below it.
+pub(super) const BAR: f32 = 64.;
 
 /// How long the pointer rests before the controls leave a picture.
 const REST: Duration = Duration::from_millis(2500);
@@ -328,11 +329,12 @@ impl Wasabi {
         } else {
             format!("{name} · {}", status(call, now()))
         };
-        Some(
+        Some(frame::drag(
             row()
                 .key("call-bar")
                 .size(width, BAR)
-                .px(16.)
+                .pl(16. + self.caption_leading())
+                .pr(16. + self.caption_trailing())
                 .gap(8.)
                 .center_y()
                 .fill(color(theme::accent()))
@@ -357,12 +359,12 @@ impl Wasabi {
                             tx.blur();
                         }),
                 )
-                .child(frame::drag(el().grow(1.).h_full()))
+                .child(el().grow(1.).h_full())
                 .when(call.active(), |d| {
                     d.child(self.mute_button(call, 30.))
                         .child(self.hang_up_button(call.seq, 30.))
                 }),
-        )
+        ))
     }
 
     /// The camera button, for calls that show video or could.
@@ -517,31 +519,33 @@ impl Wasabi {
             && call.phase == Phase::Connected
             && self.calls.moved.is_none_or(|at| at.elapsed() >= REST);
         let shown = if resting { 0. } else { 1. };
-        let top = row()
-            .key("call-top")
-            .h(64.)
-            .px(12.)
-            .gap(8.)
-            .center_y()
-            .opacity(shown)
-            .transition(Transition::opacity())
-            .child(
-                super::rt::round_button("call-back", "Back to chats", Icon::ArrowLeft).on_press(
-                    |s: &mut Wasabi, tx: &mut Tx| {
-                        s.minimize_call(tx);
-                    },
-                ),
-            )
-            // Under their picture nothing else says who and how long.
-            .when(watching, |d| {
-                d.child(
-                    text(format!("{name} · {}", status(call, now())))
-                        .font(style(16., 600.))
-                        .color(color(theme::text()))
-                        .truncate(),
+        let top = frame::drag(
+            row()
+                .key("call-top")
+                .h(64.)
+                .pl(12. + self.caption_leading())
+                .pr(12. + self.caption_trailing())
+                .gap(8.)
+                .center_y()
+                .opacity(shown)
+                .transition(Transition::opacity())
+                .child(
+                    super::rt::round_button("call-back", "Back to chats", Icon::ArrowLeft)
+                        .on_press(|s: &mut Wasabi, tx: &mut Tx| {
+                            s.minimize_call(tx);
+                        }),
                 )
-            })
-            .child(frame::drag(el().grow(1.).h_full()));
+                // Under their picture nothing else says who and how long.
+                .when(watching, |d| {
+                    d.child(
+                        text(format!("{name} · {}", status(call, now())))
+                            .font(style(16., 600.))
+                            .color(color(theme::text()))
+                            .truncate(),
+                    )
+                })
+                .child(el().grow(1.).h_full()),
+        );
         let note = (!self.settings.headphones_noted && call.active()).then(|| {
             row()
                 .key("call-headphones")

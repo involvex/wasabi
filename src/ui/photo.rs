@@ -122,22 +122,25 @@ impl Wasabi {
             .press_scale(0.96)
             .on_press(|s: &mut Wasabi, tx: &mut Tx| s.close_photo(tx))
             .child(icon(Icon::X, 24.).color(color(0xffffff)));
-        let bar = row()
-            .h(64.)
-            .w_full()
-            .px(16.)
-            .center_y()
-            .gap(12.)
-            .child(self.portrait(&view.jid, &view.name, 40.))
-            .child(
-                text(view.name.clone())
-                    .font(style(16., 500.))
-                    .color(color(0xffffff))
-                    .grow(1.)
-                    .min_w(0.)
-                    .truncate(),
-            )
-            .child(close);
+        let bar = frame::drag(
+            row()
+                .h(64.)
+                .w_full()
+                .pl(16. + self.caption_leading())
+                .pr(16. + self.caption_trailing())
+                .center_y()
+                .gap(12.)
+                .child(self.portrait(&view.jid, &view.name, 40.))
+                .child(
+                    text(view.name.clone())
+                        .font(style(16., 500.))
+                        .color(color(0xffffff))
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate(),
+                )
+                .child(close),
+        );
         let picture = el()
             .key("photo-full")
             .size(side, side)

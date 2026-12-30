@@ -12,22 +12,32 @@ pub(super) enum Divider {
     Info,
 }
 
-/// How wide the icon bar is.
+/// How wide the icon bar is, before caption insets.
 pub(super) const RAIL: f32 = 64.;
+
+/// The header row the caption buttons sit in.
+pub(super) const TITLEBAR: f32 = 64.;
 
 pub(super) struct Layout {
     pub inbox: f32,
     pub info: f32,
     pub overlay: bool,
+    pub rail: f32,
 }
 impl Layout {
+    #[cfg(test)]
     pub fn new(width: f32, inbox: f32, info: f32) -> Self {
-        let inbox = inbox.clamp(328., (width - RAIL - 360.).clamp(328., 512.));
-        let info = info.clamp(300., (width - RAIL - inbox).clamp(300., 500.));
+        Self::with_rail(width, inbox, info, RAIL)
+    }
+
+    pub fn with_rail(width: f32, inbox: f32, info: f32, rail: f32) -> Self {
+        let inbox = inbox.clamp(328., (width - rail - 360.).clamp(328., 512.));
+        let info = info.clamp(300., (width - rail - inbox).clamp(300., 500.));
         Self {
             inbox,
             info,
-            overlay: width - RAIL - inbox - info < 440.,
+            overlay: width - rail - inbox - info < 440.,
+            rail,
         }
     }
 }
@@ -50,7 +60,8 @@ impl Wasabi {
     /// Follow a divider being dragged, and keep the width once let go.
     fn resize_column(&mut self, side: Divider, drag: &mut Drag) {
         let (width, _) = self.window.get();
-        let l = Layout::new(width, self.placement.inbox, self.placement.info);
+        let rail = self.rail_width();
+        let l = Layout::with_rail(width, self.placement.inbox, self.placement.info, rail);
         match drag.phase {
             // The width the drag started from.
             Phase::Down => {
@@ -64,11 +75,13 @@ impl Wasabi {
                 match side {
                     Divider::Inbox => {
                         self.placement.inbox =
-                            Layout::new(width, drag.data + moved, self.placement.info).inbox
+                            Layout::with_rail(width, drag.data + moved, self.placement.info, rail)
+                                .inbox
                     }
                     Divider::Info => {
                         self.placement.info =
-                            Layout::new(width, self.placement.inbox, drag.data - moved).info
+                            Layout::with_rail(width, self.placement.inbox, drag.data - moved, rail)
+                                .info
                     }
                 }
                 if matches!(drag.phase, Phase::Up) {
@@ -143,8 +156,22 @@ impl Wasabi {
     }
 
     pub(super) fn header_padding(&self) -> f32 {
-        // Leave room for the window controls until the panel covers them.
-        if self.info.open { 14. } else { 112. }
+        // Caption buttons overlay the thread until the info panel covers them,
+        // and until a full-height call bar takes the top of the window.
+        caption_pad(
+            self.info.open,
+            self.call_bar_height() > 0.,
+            self.caption_trailing(),
+        )
+    }
+
+    /// Right padding for a header that sits in the caption band.
+    pub(super) fn caption_end(&self) -> f32 {
+        if self.call_bar_height() > 0. {
+            12.
+        } else {
+            self.caption_trailing().max(12.)
+        }
     }
 
     pub(super) fn thread_header(&self, thread: &Thread, compact: bool) -> El {
@@ -193,67 +220,67 @@ impl Wasabi {
             })
             .child(self.portrait(&thread.jid, &thread.name, 40.))
             .child(title);
-        row()
-            .h(64.)
-            .center_y()
-            .border_sides([0., 0., 1., 0.], color(theme::border()))
-            .fill(color(theme::panel()))
-            .pl(16.)
-            .pr(self.header_padding())
-            .gap(4.)
-            .child(name)
-            .child(frame::drag(
-                el().grow(1.).min_w(if compact { 0. } else { 15. }).h_full(),
-            ))
-            .when(!channel, |d| {
-                let unavailable = |label: &'static str, name: Icon| {
-                    el().size(40., 40.)
-                        .center()
-                        .opacity(0.5)
-                        .label(label)
-                        .child(icon(name, 20.))
-                };
-                let chat = thread.jid.clone();
-                let can = self.can_call(&thread.jid);
-                let video = thread.jid.clone();
-                d.child(if can {
-                    action("video-call", Icon::Video, "Video call").on_press(
-                        move |s: &mut Wasabi, _: &mut Tx| s.start_call(video.clone(), true),
-                    )
-                } else {
-                    unavailable("Video call (not available)", Icon::Video)
+        frame::drag(
+            row()
+                .h(64.)
+                .center_y()
+                .border_sides([0., 0., 1., 0.], color(theme::border()))
+                .fill(color(theme::panel()))
+                .pl(16.)
+                .pr(self.header_padding())
+                .gap(4.)
+                .child(name)
+                .child(el().grow(1.).min_w(if compact { 0. } else { 15. }).h_full())
+                .when(!channel, |d| {
+                    let unavailable = |label: &'static str, name: Icon| {
+                        el().size(40., 40.)
+                            .center()
+                            .opacity(0.5)
+                            .label(label)
+                            .child(icon(name, 20.))
+                    };
+                    let chat = thread.jid.clone();
+                    let can = self.can_call(&thread.jid);
+                    let video = thread.jid.clone();
+                    d.child(if can {
+                        action("video-call", Icon::Video, "Video call").on_press(
+                            move |s: &mut Wasabi, _: &mut Tx| s.start_call(video.clone(), true),
+                        )
+                    } else {
+                        unavailable("Video call (not available)", Icon::Video)
+                    })
+                    .child(if can {
+                        action("voice-call", Icon::Phone, "Voice call").on_press(
+                            move |s: &mut Wasabi, _: &mut Tx| s.start_call(chat.clone(), false),
+                        )
+                    } else {
+                        unavailable("Voice call (not available)", Icon::Phone)
+                    })
                 })
-                .child(if can {
-                    action("voice-call", Icon::Phone, "Voice call").on_press(
-                        move |s: &mut Wasabi, _: &mut Tx| s.start_call(chat.clone(), false),
+                // A narrow chat keeps room for the calls: search is in its menu.
+                .when(channel || !compact, |d| {
+                    d.child(
+                        action("search-in-chat", Icon::Search, "Search in chat")
+                            .on_press(|s: &mut Wasabi, tx: &mut Tx| s.search_open_chat(tx)),
                     )
-                } else {
-                    unavailable("Voice call (not available)", Icon::Phone)
                 })
-            })
-            // A narrow chat keeps room for the calls: search is in its menu.
-            .when(channel || !compact, |d| {
-                d.child(
-                    action("search-in-chat", Icon::Search, "Search in chat")
-                        .on_press(|s: &mut Wasabi, tx: &mut Tx| s.search_open_chat(tx)),
+                .when_some(
+                    channel.then(|| self.unfollow_button(&thread.jid)),
+                    |d, unfollow| d.child(unfollow),
                 )
-            })
-            .when_some(
-                channel.then(|| self.unfollow_button(&thread.jid)),
-                |d, unfollow| d.child(unfollow),
-            )
-            .when(!channel, |d| {
-                d.child(
-                    action("chat-options", Icon::EllipsisVertical, "Chat options").on_press(
-                        |s: &mut Wasabi, tx: &mut Tx| {
-                            let (x, y) = tx
-                                .press_point()
-                                .map_or((0., 0.), |p| (p.window_x, p.window_y));
-                            s.show_popup(popup::Target::Header, x, y, tx);
-                        },
-                    ),
-                )
-            })
+                .when(!channel, |d| {
+                    d.child(
+                        action("chat-options", Icon::EllipsisVertical, "Chat options").on_press(
+                            |s: &mut Wasabi, tx: &mut Tx| {
+                                let (x, y) = tx
+                                    .press_point()
+                                    .map_or((0., 0.), |p| (p.window_x, p.window_y));
+                                s.show_popup(popup::Target::Header, x, y, tx);
+                            },
+                        ),
+                    )
+                }),
+        )
     }
 }
 
@@ -282,6 +309,15 @@ pub(super) fn wallpaper(width: f32, height: f32) -> El {
         }))
 }
 
+/// Right padding of the thread header: caption buttons, or a small inset.
+pub(super) fn caption_pad(info_open: bool, call_bar: bool, trailing: f32) -> f32 {
+    if info_open || call_bar {
+        14.
+    } else {
+        trailing.max(14.)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +327,13 @@ mod tests {
         assert!(Layout::new(1100., 376., 356.).overlay);
         let narrow = Layout::new(800., 500., 480.);
         assert!(narrow.info + narrow.inbox + RAIL <= 800.);
+    }
+
+    #[test]
+    fn caption_padding_clears_the_buttons_or_keeps_a_small_inset() {
+        assert_eq!(caption_pad(false, false, 138.), 138.);
+        assert_eq!(caption_pad(true, false, 138.), 14.);
+        assert_eq!(caption_pad(false, true, 138.), 14.);
+        assert_eq!(caption_pad(false, false, 0.), 14.);
     }
 }

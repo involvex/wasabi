@@ -378,11 +378,10 @@ impl Wasabi {
                 .h_full()
                 .border_sides([0., 0., 0., 1.], color(theme::border()))
                 .fill(color(theme::panel()))
-                .child(
+                .child(frame::drag(
                     row()
                         .pl(12.)
-                        // Keep the fixed window controls clear.
-                        .pr(102.)
+                        .pr(self.caption_end())
                         .h(64.)
                         .center_y()
                         .gap(8.)
@@ -414,8 +413,8 @@ impl Wasabi {
                             .min_w(0.)
                             .truncate(),
                         )
-                        .child(frame::drag(el().grow(1.).h_full())),
-                )
+                        .child(el().grow(1.).h_full()),
+                ))
                 .children(self.panel_problem())
                 .child(
                     col()

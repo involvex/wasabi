@@ -11,7 +11,7 @@ impl Wasabi {
                 .center()
                 .child(muted("Waiting for a code…")),
         };
-        centered(
+        self.framed(centered(
             col()
                 .center_y()
                 .gap(20.)
@@ -69,7 +69,7 @@ impl Wasabi {
                         }
                     }),
                 ),
-        )
+        ))
     }
 
     fn render_phone_link(&self) -> El {

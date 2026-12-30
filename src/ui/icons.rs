@@ -48,8 +48,6 @@ icons! {
     Mic = "mic",
     SendHorizontal = "send-horizontal",
     X = "x",
-    Minus = "minus",
-    Square = "square",
     Copy = "copy",
     ChevronRight = "chevron-right",
     ArrowLeft = "arrow-left",

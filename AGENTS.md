@@ -33,10 +33,11 @@
 - This machine's Cargo `target-dir` is `F:/repos/cargo-target`, so the debug exe is `F:\repos\cargo-target\debug\wasabi.exe`.
 - PATH may include MSYS `link.exe`. Windows builds still need the MSVC toolchain.
 - Nightly may warn about `Send` recursion in `src/wa.rs`. That warning is pre-existing.
+- The window is not borderless. `App::titlebar(Titlebar::new(64.).own_frame(true))` draws caption buttons; keep header rows on `.window_drag()`.
 
 ## Current work
 
-First runnable Windows PowerShell build: compile, open the window, link WhatsApp. Tray, camera, zip/installer, and bundled FFmpeg are later work. Changes are uncommitted on `main`.
+Window chrome uses Rune `Titlebar` (64-point header band, native caption buttons). Tray, camera, zip/installer, and bundled FFmpeg are later work.
 
 ## Learned preferences
 
@@ -47,6 +48,7 @@ First runnable Windows PowerShell build: compile, open the window, link WhatsApp
 
 - `.\build.ps1` and `cargo test --locked` succeeded on this Windows MSVC machine.
 - Unlinked Windows launch shows **Link wasabi** with a QR code and phone-number pairing.
-- `cargo test --locked` on Windows: 313 passed.
+- `cargo test --locked` on Windows: 314 passed.
+- Unlinked Windows launch with Rune titlebar shows caption buttons over the Link wasabi screen.
 - FFmpeg on `PATH` is enough for Windows video/voice playback after the named-temp input change.
 - Data: Windows `%LOCALAPPDATA%\wasabi\`. Settings: `%APPDATA%\wasabi\`.

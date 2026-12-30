@@ -1,6 +1,6 @@
-//! Window placement and the draggable edges of the client-side frame.
+//! Window placement and the draggable header band of the client-side frame.
 use super::*;
-use rune::{ResizeEdge, WindowPlacement};
+use rune::WindowPlacement;
 use serde::{Deserialize, Serialize};
 
 /// The smallest window, in points.
@@ -140,30 +140,9 @@ pub(crate) fn drag(element: El) -> El {
     element.window_drag()
 }
 
-/// The resize handles around a window that isn't maximized.
-pub(crate) fn edges(floating: bool) -> Vec<El> {
-    use ResizeEdge::*;
-    if !floating {
-        return Vec::new();
-    }
-    [
-        North, South, West, East, NorthWest, NorthEast, SouthWest, SouthEast,
-    ]
-    .into_iter()
-    .map(|edge| {
-        let handle = el().key(format!("edge-{edge:?}")).window_resize(edge);
-        match edge {
-            North => handle.pin(Some(0.), Some(0.), Some(0.), None).h(4.),
-            South => handle.pin(Some(0.), None, Some(0.), Some(0.)).h(4.),
-            West => handle.pin(Some(0.), Some(0.), None, Some(0.)).w(4.),
-            East => handle.pin(None, Some(0.), Some(0.), Some(0.)).w(4.),
-            NorthWest => handle.pin(Some(0.), Some(0.), None, None).size(13., 13.),
-            NorthEast => handle.pin(None, Some(0.), Some(0.), None).size(13., 13.),
-            SouthWest => handle.pin(Some(0.), None, None, Some(0.)).size(13., 13.),
-            SouthEast => handle.pin(None, None, Some(0.), Some(0.)).size(13., 13.),
-        }
-    })
-    .collect()
+/// A 64-point strip that moves the window, clear of the caption controls.
+pub(crate) fn band(leading: f32, trailing: f32) -> El {
+    drag(el().w_full().h(64.).pl(leading).pr(trailing))
 }
 
 impl Wasabi {
@@ -219,59 +198,6 @@ impl Wasabi {
         if !self.keeps_running_when_closed() {
             tx.quit();
         }
-    }
-
-    /// Minimise, maximise and close, in the top right corner.
-    pub(super) fn controls(&self) -> El {
-        let button = |id: &'static str, label: &'static str, name: Icon| {
-            let close = id == "close-window";
-            let glyph = icon(name, 15.);
-            el().key(id)
-                .size(29., 29.)
-                .radius(14.5)
-                .center()
-                .role("button")
-                .label(label)
-                .focusable(true)
-                .cursor(Cursor::Pointer)
-                .press_scale(0.96)
-                .hover_fill(color(if close {
-                    theme::danger()
-                } else {
-                    theme::raised()
-                }))
-                .when(close, |d| d.hover_group())
-                .child(if close {
-                    glyph.group_color(color(0xffffff))
-                } else {
-                    glyph
-                })
-        };
-        let maximize = if self.maximized.get() {
-            Icon::Copy
-        } else {
-            Icon::Square
-        };
-        row()
-            .key("window-controls")
-            .pin(None, Some(17. + self.call_bar_height()), Some(0.), None)
-            .pr(12.)
-            .pl(4.)
-            .center_y()
-            .when(self.info.open, |d| d.hit().fill(color(theme::panel())))
-            .child(
-                button("minimize-window", "Minimise", Icon::Minus)
-                    .on_press(|_: &mut Wasabi, tx: &mut Tx| tx.minimize()),
-            )
-            .child(
-                button("maximize-window", "Maximise", maximize)
-                    .on_press(|_: &mut Wasabi, tx: &mut Tx| tx.toggle_maximized()),
-            )
-            .child(
-                // Closing runs `closed`.
-                button("close-window", "Close", Icon::X)
-                    .on_press(|_: &mut Wasabi, tx: &mut Tx| tx.close_window()),
-            )
     }
 }
 

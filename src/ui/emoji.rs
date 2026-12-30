@@ -166,8 +166,8 @@ impl Wasabi {
 
     pub(super) fn emoji_panel(&self) -> El {
         let (width, window_height) = self.window.get();
-        let layout = layout::Layout::new(width, self.placement.inbox, self.placement.info);
-        let center = (layout::RAIL + layout.inbox + 41.).clamp(292., (width - 292.).max(292.));
+        let layout = self.columns();
+        let center = (layout.rail + layout.inbox + 41.).clamp(292., (width - 292.).max(292.));
         let height = (window_height - 104.).clamp(180., 549.);
         let panel = col()
             .key("emoji-panel")

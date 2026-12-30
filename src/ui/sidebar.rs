@@ -106,7 +106,7 @@ impl Wasabi {
             .h_full()
             .fill(color(theme::panel()))
             .px(1.)
-            .border_sides([0., 1., 0., 1.], color(theme::border()))
+            .border_sides([0., 1., 0., 0.], color(theme::border()))
             .clip_soft(0.);
         if let Some(plugins) = self.plugins_view() {
             return panel.child(
